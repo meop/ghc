@@ -1888,9 +1888,9 @@ async def do_test(name: TestName,
             makefile = src_makefile.read_text(encoding='UTF-8')
             # The forward-slash form: sub-makes started by the test pass
             # TOP=$(TOP) to a shell, which would eat the backslashes of a
-            # Windows path. (It also has no backslash escapes for re.sub to
-            # choke on.)
-            makefile = re.sub('TOP=.*', 'TOP=%s' % config.top.as_posix(), makefile, count=1)
+            # Windows path. The replacement is a function, not a template, so
+            # re.sub cannot misread any backslash as an escape either.
+            makefile = re.sub('TOP=.*', lambda _: 'TOP=%s' % config.top.as_posix(), makefile, count=1)
             dst_makefile.write_text(makefile, encoding='UTF-8')
 
     if opts.pre_cmd:
