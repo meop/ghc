@@ -164,9 +164,27 @@ pprDatas config (CmmStaticsRaw alias [CmmStaticLit (CmmLabel lbl), CmmStaticLit 
       platform = ncgPlatform config
 
 pprDatas config (CmmStaticsRaw lbl dats)
-  = vcat (pprLabel platform lbl : map (pprData platform) dats)
+  = vcat (pprDataAlign platform dats : pprLabel platform lbl : map (pprData platform) dats)
     where
       platform = ncgPlatform config
+
+-- | Align a data label to its most strictly aligned item.
+--
+-- pprDataItem's own .p2align comes after the label, so an unaligned label
+-- would point at the padding. Sections are only 8-byte aligned, which broke
+-- 16-byte vector literals (e.g. on Windows, where they follow code in .text).
+pprDataAlign :: IsDoc doc => Platform -> [CmmStatic] -> doc
+pprDataAlign platform dats = case foldr (max . align) 0 dats of
+    0 -> empty
+    n -> line (text "\t.p2align" <+> int n)
+  where
+    align :: CmmStatic -> Int
+    align (CmmStaticLit lit) = case cmmTypeFormat (cmmLitType platform lit) of
+      FF32          -> 2
+      FF64          -> 3
+      VecFormat {}  -> 4
+      _             -> 0
+    align _ = 0
 
 pprData :: IsDoc doc => Platform -> CmmStatic -> doc
 pprData _platform (CmmString str) = line (pprString str)
