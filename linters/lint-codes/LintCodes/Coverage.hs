@@ -62,14 +62,13 @@ import Control.Monad.Trans.State.Strict
 -- files.
 getCoveredCodes :: IO (Set DiagnosticCode)
 getCoveredCodes =
-  do { top <- dropWhileEnd isSpace
-          <$> readProcess "git" ["rev-parse", "--show-toplevel"] ""
+  do { cdup <- dropWhileEnd isSpace
+          <$> readProcess "git" ["rev-parse", "--show-cdup"] ""
        -- TODO: would be better to avoid using git entirely.
 
-       -- When run inside an MSYS shell, git may return a Unix-style path
-       -- like /c/Blah. System.Directory doesn't like that, so we make sure
-       -- to turn that into C:/Blah. See #25178.
-     ; top' <- fixupMsysDrive top
+       -- Use a relative path: MSYS git gives MSYS-style absolute paths
+       -- (e.g. /c/Blah, #25178), which System.Directory doesn't understand.
+     ; top' <- fixupMsysDrive (if null cdup then "." else cdup)
      ; let testRoot = top' </> "testsuite" </> "tests"
      ; traverseFilesFrom includeFile diagnosticCodesIn testRoot
      }
