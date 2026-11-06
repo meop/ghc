@@ -39,6 +39,74 @@ optimised and built in various ways (eg. profiling libs are built).
 It can take a long time.  To customise the build, see the file
 `HACKING.md`.
 
+Windows AArch64
+===============
+
+No Windows AArch64 GHC has been released, so building one natively takes
+two steps: first build a bootstrap compiler by cross-compiling with the
+x86_64 GHC (which runs under emulation), then use it for the native build.
+Expect about 4 hours and 40 GB of disk space.
+
+Run every command in the MSYS2 **CLANGARM64** shell, from the top of the
+source tree.
+
+Prerequisites
+-------------
+
+Install the MSYS2 packages:
+
+    $ pacman -S --needed git tar unzip patch make autotools \
+        mingw-w64-clang-aarch64-python mingw-w64-clang-aarch64-toolchain \
+        mingw-w64-clang-aarch64-lld mingw-w64-clang-aarch64-llvm
+
+You also need the x86_64 Windows builds of GHC (9.10 or later) and
+cabal-install. The steps below assume GHC is in `/opt/ghc-9.12.3` and cabal in
+`/opt/cabal`. Every shell needs this setup (`chcp` because GHC-built tools use
+the console code page and the sources are UTF-8):
+
+    $ export PATH=/opt/ghc-9.12.3/bin:/opt/cabal:$HOME/.local/bin:$PATH
+    $ chcp.com 65001 > /dev/null
+
+Then install alex and happy:
+
+    $ cabal update
+    $ cabal install alex happy --constraint='happy<2.3' \
+        --install-method=copy --overwrite-policy=always \
+        --installdir="$(cygpath -m ~/.local/bin)"
+
+1. Build the bootstrap compiler (once, about 2 hours)
+-----------------------------------------------------
+
+    $ mk/build-winarm64-bootstrap.sh ~/ghc-mingw-mirror /c/ghc-arm64-boot
+
+The script makes GHC's bundled aarch64 toolchain (which
+downloads.haskell.org doesn't publish) in `~/ghc-mingw-mirror`, then
+cross-compiles a native aarch64 GHC into `C:\ghc-arm64-boot`. That compiler
+has no GHCi; it only bootstraps step 2. Re-running the script skips the parts
+that are already done.
+
+2. Build GHC natively (about 2 hours)
+-------------------------------------
+
+The script leaves the tree configured for its cross build, so configure again:
+
+    $ export GHC_WIN32_TARBALLS_MIRROR=~/ghc-mingw-mirror
+    $ ./configure --enable-tarballs-autodownload --enable-bootstrap-with-devel-snapshot \
+        GHC=/c/ghc-arm64-boot/bin/ghc.exe
+    $ hadrian/build -j --flavour=default+native_bignum+late_ccs --docs=none binary-dist
+
+- `--enable-bootstrap-with-devel-snapshot` is needed because the bootstrap
+  compiler is a development snapshot. Hadrian itself is still built with the
+  x86_64 `ghc` on `PATH`.
+- If `_build` holds a build made with a different bootstrap compiler, delete
+  it first, or the build fails with "Invalid platform constants".
+- To run the testsuite, use the same flags with `test` instead of
+  `binary-dist`, from a terminal window.
+- `late_ccs` gives profiles cost centres from `base`.
+
+The self-contained bindist is written to `_build/bindist/`. It can also
+bootstrap later builds in place of `C:\ghc-arm64-boot`.
+
 References
 ==========
 
