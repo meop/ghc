@@ -380,6 +380,7 @@ runnerTag arch opsys = case (arch, opsys) of
   (AArch64, Darwin)     -> "aarch64-darwin"
   (Amd64,   Darwin)     -> "x86_64-darwin-m1"
   (Amd64,   Windows)    -> "new-x86_64-windows"
+  (AArch64, Windows)    -> "aarch64-windows"
   (Amd64,   FreeBSD14)  -> "x86_64-freebsd14"
   _                     -> error $ "runnerTag: no runner for "
                                       ++ show arch ++ "/" ++ show opsys
@@ -587,6 +588,17 @@ opsysVariables Amd64 (Darwin {}) _ = mconcat
   , "CONFIGURE_ARGS" =: "--with-intree-gmp --with-system-libffi"
     -- Fonts can't be installed on darwin
   , "HADRIAN_ARGS" =: "--docs=no-sphinx-pdfs"
+  ]
+opsysVariables AArch64 (Windows {}) _ = mconcat
+  [ "MSYSTEM" =: "CLANGARM64"
+  , "LANG" =: "en_US.UTF-8"
+  , "CABAL_INSTALL_VERSION" =: "3.18.2.0"
+  , "HADRIAN_ARGS" =: "--docs=none"
+    -- The emulated x86_64 GHC builds Hadrian and the aarch64 bootstrap
+    -- compiler. See Note [Windows AArch64 bootstrap] in
+    -- mk/build-winarm64-bootstrap.sh.
+  , "FETCH_GHC_VERSION" =: "9.14.1"
+  , "CONFIGURE_ARGS" =: "--enable-bootstrap-with-devel-snapshot"
   ]
 opsysVariables _ (Windows {}) _ = mconcat
   [ "MSYSTEM" =: "CLANG64"
@@ -947,7 +959,7 @@ instance ToJSON Job where
 job :: Arch -> Opsys -> BuildConfig -> BuildAndTestJob Job
 job arch opsys buildConfig =
   MkBuildAndTestJob
-    { buildJob = NamedJob { name = jobName, jobInfo = Job { jobScript = jobBuildScript, jobStage = "full-build", jobNeeds =  [("hadrian-ghc-in-ghci", False)], jobArtifacts = buildJobArtifacts, ..} }
+    { buildJob = NamedJob { name = jobName, jobInfo = Job { jobScript = jobBuildScript, jobStage = "full-build", jobNeeds = buildJobNeeds, jobArtifacts = buildJobArtifacts, ..} }
     , testJobs = if
        -- if we need an emulator to run the testsuite, we skip for now
        -- in future we should run the testsuite using an appropriate target
@@ -966,6 +978,11 @@ job arch opsys buildConfig =
     testJobInfo = Job {jobScript = jobTestScript, jobNeeds = [(jobName, True)], jobStage = "testing", jobArtifacts = testJobArtifacts, ..}
     jobPlatform = (arch, opsys, buildFlavor buildConfig)
 
+    -- Windows AArch64 skips hadrian-ghc-in-ghci so it can run without Linux runners.
+    buildJobNeeds
+      | Windows <- opsys, AArch64 <- arch = []
+      | otherwise = [("hadrian-ghc-in-ghci", False)]
+
     jobRules = emptyRules jobName
 
     jobName =  extendName buildConfig $ testEnv arch opsys buildConfig
@@ -976,8 +993,9 @@ job arch opsys buildConfig =
 
     jobTestScript
       | Windows <- opsys
-      = [ "bash .gitlab/ci.sh setup"
-        , "bash .gitlab/ci.sh configure" -- configure needs to be run because hadrian gets its config like that
+      = [ "bash .gitlab/ci.sh setup" ] ++
+        [ "bash .gitlab/ci.sh bootstrap_winarm64" | AArch64 <- [arch] ] ++
+        [ "bash .gitlab/ci.sh configure" -- configure needs to be run because hadrian gets its config like that
         , "bash .gitlab/ci.sh test_hadrian" ]
       | otherwise
       -- see Note [Workaround for docker permissions]
@@ -988,8 +1006,9 @@ job arch opsys buildConfig =
 
     jobBuildScript
       | Windows <- opsys
-      = [ "bash .gitlab/ci.sh setup"
-        , "bash .gitlab/ci.sh configure"
+      = [ "bash .gitlab/ci.sh setup" ] ++
+        [ "bash .gitlab/ci.sh bootstrap_winarm64" | AArch64 <- [arch] ] ++
+        [ "bash .gitlab/ci.sh configure"
         , "bash .gitlab/ci.sh build_hadrian"
         , "bash " ++ testStep
         ]
@@ -1096,6 +1115,11 @@ job arch opsys buildConfig =
       }
 
     jobCache
+        -- Windows AArch64 caches its bootstrap compiler and toolchain mirror.
+        -- Bump vN in the key to rebuild them.
+      | Windows <- opsys, AArch64 <- arch =
+          Cache { cachePaths = [ "ghc-arm64-boot", "ghc-mingw-mirror" ]
+                , cacheKey = "aarch64-windows-bootstrap-v1-$CACHE_REV" }
         -- N.B. We have temporarily disabled cabal-install store caching on
         -- Windows due to #21347.
       | Windows <- opsys =
@@ -1421,6 +1445,12 @@ windows_x86 =
   , disableValidate (standardBuildsWithConfig Amd64 Windows nativeInt)
   ]
 
+-- Native Windows AArch64 build. Runs in every validate pipeline, and is
+-- allowed to fail while the port is new.
+windows_aarch64 :: [JobGroup Job]
+windows_aarch64 =
+  [ fastCI (allowFailureGroup (validateBuilds AArch64 Windows nativeInt)) ]
+
 darwin :: [JobGroup Job]
 darwin =
   [ addValidateRule TestPrimops (standardBuilds Amd64 Darwin)
@@ -1549,6 +1579,7 @@ job_groups =
   ++ debian_i386
   ++ fedora_x86
   ++ windows_x86
+  ++ windows_aarch64
   ++ darwin
   ++ ubuntu_x86
   ++ rhel_x86
