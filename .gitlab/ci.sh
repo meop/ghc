@@ -51,6 +51,9 @@ Common Modes:
   usage             Show this usage message.
   setup             Prepare environment for a build.
   configure         Run ./configure.
+  bootstrap_winarm64
+                    (Windows AArch64 only) Build the bootstrap compiler and
+                    bundled toolchain if missing.
   clean             Clean the tree
   shell             Run an interactive shell with a configured build environment.
   save_test_output  Generate unexpected-test-output.tar.gz
@@ -68,7 +71,7 @@ Environment variables affecting the build:
   VERBOSE           Set to non-empty for verbose build output
   RUNTEST_ARGS      Arguments passed to runtest.py
   TEST_WAYS         Testsuite ways to run
-  MSYSTEM           (Windows-only) Which platform to build from (CLANG64).
+  MSYSTEM           (Windows-only) Which platform to build from (CLANG64 or CLANGARM64).
   IGNORE_PERF_FAILURES
                     Whether to ignore perf failures (one of "increases",
                     "decreases", or "all")
@@ -143,6 +146,21 @@ function mingw_init() {
       target_triple="x86_64-unknown-mingw32"
       boot_triple="x86_64-unknown-mingw32" # triple of bootstrap GHC
       ;;
+    CLANGARM64)
+      target_triple="aarch64-unknown-mingw32"
+      # x86_64 GHC builds Hadrian; see Note [Windows AArch64 bootstrap]
+      # in mk/build-winarm64-bootstrap.sh.
+      boot_triple="x86_64-unknown-mingw32"
+      winarm64_boot="$TOP/ghc-arm64-boot"
+      CONFIGURE_GHC="$winarm64_boot/bin/ghc.exe"
+      GHC_WIN32_TARBALLS_MIRROR="${GHC_WIN32_TARBALLS_MIRROR:-$(cygpath -m "$TOP/ghc-mingw-mirror")}"
+      export GHC_WIN32_TARBALLS_MIRROR
+      # Tools like hsc2hs use the console code page; the sources are UTF-8.
+      chcp.com 65001 > /dev/null 2>&1 || true
+      # Keep the cabal store on a short path outside the build directory, or
+      # its install paths exceed MAX_PATH.
+      export CABAL_DIR="$(cygpath -w "$SYSTEMDRIVE/cabal-arm64")"
+      ;;
     *)
       fail "win32-init: Unknown MSYSTEM $MSYSTEM"
       ;;
@@ -156,10 +174,13 @@ function mingw_init() {
   MINGW_MOUNT_POINT="${MINGW_PREFIX}"
   PATH="$MINGW_MOUNT_POINT/bin:$PATH"
 
-  # We always use mingw64 Python to avoid path length issues like #17483.
-  export PYTHON="/mingw64/bin/python3"
+  # Use a native (non-msys) Python to avoid path length issues like #17483.
+  # aarch64 has no mingw64, so use clangarm64 there.
+  local python_prefix="/mingw64"
+  if [ "$MSYSTEM" = "CLANGARM64" ]; then python_prefix="$MINGW_PREFIX"; fi
+  export PYTHON="$python_prefix/bin/python3"
   # And need to use sphinx-build from the environment
-  export SPHINXBUILD="/mingw64/bin/sphinx-build.exe"
+  export SPHINXBUILD="$python_prefix/bin/sphinx-build.exe"
 }
 
 # This will contain GHC's local native toolchain
@@ -370,10 +391,12 @@ function fetch_cabal() {
         # N.B. Windows uses zip whereas all others use .tar.xz
         MSYS_*|MINGW*)
           case "$MSYSTEM" in
-            CLANG64) cabal_arch="x86_64" ;;
+            CLANG64) cabal_platform="x86_64-windows" ;;
+            # No aarch64 Windows cabal exists; use the emulated x86_64 one.
+            CLANGARM64) cabal_platform="x86_64-mingw64" ;;
             *) fail "unknown MSYSTEM $MSYSTEM" ;;
           esac
-          local url="https://downloads.haskell.org/~cabal/cabal-install-$v/cabal-install-$v-$cabal_arch-windows.zip"
+          local url="https://downloads.haskell.org/~cabal/cabal-install-$v/cabal-install-$v-$cabal_platform.zip"
           info "Fetching cabal binary distribution from $url..."
           curl "$url" > "$TMP/cabal.zip"
           unzip "$TMP/cabal.zip"
@@ -484,9 +507,18 @@ function configure() {
   run ${CONFIGURE_WRAPPER:-} ./configure \
     --enable-tarballs-autodownload \
     "${args[@]+"${args[@]}"}" \
-    GHC="$GHC" \
+    GHC="${CONFIGURE_GHC:-$GHC}" \
     || ( cat config.log; fail "configure failed" )
   end_section "configuring"
+}
+
+# See Note [Windows AArch64 bootstrap] in mk/build-winarm64-bootstrap.sh.
+function bootstrap_winarm64() {
+  if [ "${MSYSTEM:-}" != "CLANGARM64" ]; then
+    fail "bootstrap_winarm64 is only for MSYSTEM=CLANGARM64"
+  fi
+  run mk/build-winarm64-bootstrap.sh "$GHC_WIN32_TARBALLS_MIRROR" "$winarm64_boot"
+  run "$CONFIGURE_GHC" --info
 }
 
 function fetch_perf_notes() {
@@ -927,10 +959,17 @@ function run_abi_test() {
 }
 
 function save_test_output() {
+    # Don't fail if the job failed before the testsuite ran.
+    mkdir -p unexpected-test-output
     tar -czf unexpected-test-output.tar.gz unexpected-test-output
 }
 
 function save_cache () {
+  # Windows AArch64's cabal store already persists outside the build directory.
+  if [ "${MSYSTEM:-}" = "CLANGARM64" ]; then
+    info "Not storing the cabal cache for Windows AArch64"
+    return 0
+  fi
   info "Storing cabal cache from $CABAL_DIR to $CABAL_CACHE..."
   rm -Rf "$CABAL_CACHE"
   if [[ "${CI_JOB_NAME}" == *"darwin"* ]]; then
@@ -961,8 +1000,15 @@ function clean() {
   # uploaded. Keep in sync with `jobArtifacts` in
   # `.gitlab/generate-ci/gen_ci.hs`!
   if [[ "${CI_DISPOSABLE_ENVIRONMENT:-}" != true ]]; then
+    # cabal-cache may contain paths over MAX_PATH, which the runner's cleanup
+    # can't remove. MSYS2's rm can.
+    if [ "${MSYSTEM:-}" = "CLANGARM64" ]; then
+      rm -rf cabal-cache
+    fi
     git submodule --quiet foreach --recursive git clean -xdfq
     git clean -xdfq \
+      --exclude=ghc-arm64-boot \
+      --exclude=ghc-mingw-mirror \
       --exclude=ci_timings.txt \
       --exclude=ghc-*.tar.xz \
       --exclude=junit.xml \
@@ -1153,6 +1199,7 @@ case ${1:-help} in
   help|usage) usage ;;
   setup) setup && cleanup_submodules ;;
   configure) time_it "configure" configure ;;
+  bootstrap_winarm64) time_it "bootstrap" bootstrap_winarm64 ;;
   build_hadrian) time_it "build" build_hadrian ;;
   # N.B. Always push notes, even if the build fails. Metrics from runs failing
   # a perf stat check are deliberately recorded too — discarding them would
