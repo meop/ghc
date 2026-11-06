@@ -36,6 +36,9 @@ test('hReady001', js_broken(22374), compile_and_run, ['-cpp'])
 # data to read.  It relies on piping input from 'sleep 1', which doesn't
 # work for the 'ghci' way because in that case we already pipe input from
 # a script, so hence omit_ghci
+# TODO: Fails on Windows AArch64 because the test program can take longer than
+# 'sleep 1' to start, so stdin is already at EOF. Mark as fragile once there is
+# a ticket for it.
 test('hReady002',
      [cmd_prefix('sleep 1 |'),
       omit_ghci,
@@ -112,6 +115,9 @@ test('hDuplicateTo001', [fragile_for(16819, concurrent_ways),
 
 test('countReaders001', js_broken(22261), compile_and_run, [''])
 
+# TODO: concio001 and concio001.thr fail on Windows AArch64 because the test
+# program can take longer than 'sleep 1' to start, so the input arrives before
+# getLine blocks. Mark as fragile once there is a ticket for it.
 test('concio001', [normal, multi_cpu_race],
      makefile_test, ['test.concio001'])
 test('concio001.thr', [extra_files(['concio001.hs']), multi_cpu_race],
