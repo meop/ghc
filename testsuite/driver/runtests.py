@@ -298,7 +298,9 @@ if windows:
 
     # Add ghc packages to PATH
     try:
-        pkginfo = getStdout([config.ghc_pkg, 'dump'])
+        # Expand ${pkgroot}: msys turns a PATH with the unexpanded, nonexistent
+        # entries into an empty string.
+        pkginfo = getStdout([config.ghc_pkg, 'dump', '--expand-pkgroot'])
     except FileNotFoundError as err:
         # This can happen when we are only running tests which don't depend on ghc (ie linters)
         # In that case we probably haven't built ghc-pkg yet so this query will fail.
@@ -317,7 +319,10 @@ if windows:
                 path = re.sub(r'^"(.*)"$', r'\1', path)
                 path = re.sub(r'\\(.)', r'\1', path)
             path = format_path(path)
-            newPaths.add(path)
+            # Only directories with DLLs: cmd.exe does not search a PATH over 8191
+            # characters.
+            if os.path.isdir(path) and any(f.lower().endswith('.dll') for f in os.listdir(path)):
+                newPaths.add(path)
 
     for path in newPaths:
         ghc_env['PATH'] = os.pathsep.join([path, ghc_env.get("PATH", "")])
