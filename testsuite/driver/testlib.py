@@ -1899,7 +1899,8 @@ async def do_test(name: TestName,
         if src_makefile.exists():
             makefile = src_makefile.read_text(encoding='UTF-8')
             # A function, not a template: re.sub reads a template's backslashes as escapes.
-            makefile = re.sub('TOP=.*', lambda _: 'TOP=%s' % config.top, makefile, count=1)
+            # Forward slashes: TOP=$(TOP) reaches sub-makes through a shell.
+            makefile = re.sub('TOP=.*', lambda _: 'TOP=%s' % config.top.as_posix(), makefile, count=1)
             dst_makefile.write_text(makefile, encoding='UTF-8')
 
     if opts.pre_cmd:
