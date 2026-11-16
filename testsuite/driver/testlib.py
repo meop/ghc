@@ -1795,9 +1795,11 @@ async def do_test(name: TestName,
         dst_makefile = in_testdir('Makefile')
         if src_makefile.exists():
             makefile = src_makefile.read_text(encoding='UTF-8')
-            # A function, not a template: a Windows config.top has backslashes,
-            # which re.sub would read as escapes ("bad escape \U").
-            makefile = re.sub('TOP=.*', lambda _: 'TOP=%s' % config.top, makefile, count=1)
+            # The forward-slash form: sub-makes started by the test pass
+            # TOP=$(TOP) to a shell, which would eat the backslashes of a
+            # Windows path. The replacement is a function, not a template, so
+            # re.sub cannot misread any backslash as an escape either.
+            makefile = re.sub('TOP=.*', lambda _: 'TOP=%s' % config.top.as_posix(), makefile, count=1)
             dst_makefile.write_text(makefile, encoding='UTF-8')
 
     if opts.pre_cmd:
