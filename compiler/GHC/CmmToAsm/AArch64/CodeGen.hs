@@ -217,7 +217,9 @@ annExpr e instr {- debugIsOn -} = ANN (text . show $ e) instr
 --
 -- The index into the jump table is calulated by evaluating @expr@. The
 -- corresponding table entry contains the relative address to jump to (relative
--- to the jump table's first entry / the table's own label).
+-- to the jump table's first entry / the table's own label), or, on COFF with
+-- split sections, the absolute address. See Note [Jump tables on COFF with
+-- split sections].
 genSwitch :: NCGConfig -> CmmExpr -> SwitchTargets -> NatM InstrBlock
 genSwitch config expr targets = do
   (reg, fmt1, e_code) <- getSomeReg indexExpr
@@ -240,10 +242,16 @@ genSwitch config expr targets = do
               -- calculate table entry address
               ADD II64 (OpReg W64 targetReg) (OpReg (formatToWidth fmt1) reg) (OpReg (formatToWidth fmt2) tableReg),
               -- load table entry (relative offset from tableReg (first entry) to target label)
-              LDR II64 (OpReg W64 targetReg) (OpAddr (AddrRegImm targetReg (ImmInt 0))),
-              -- calculate absolute address of the target label
-              ADD II64 (OpReg W64 targetReg) (OpReg W64 targetReg) (OpReg W64 tableReg),
-              -- prepare jump to target label
+              LDR II64 (OpReg W64 targetReg) (OpAddr (AddrRegImm targetReg (ImmInt 0)))
+            ]
+          `appOL` toOL
+            -- calculate absolute address of the target label (not needed when
+            -- the entries are absolute addresses)
+            [ ADD II64 (OpReg W64 targetReg) (OpReg W64 targetReg) (OpReg W64 tableReg)
+            | not (jumpTableIsAbsolute config)
+            ]
+          `appOL` toOL
+            [ -- prepare jump to target label
               J_TBL ids (Just lbl) targetReg
             ]
   return code
@@ -260,6 +268,29 @@ genSwitch config expr targets = do
     (offset, ids) = switchTargetsToTable targets
     platform = ncgPlatform config
 
+-- Note [Jump tables on COFF with split sections]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- With -fsplit-sections on Windows (COFF) the table is in a COMDAT section of
+-- its own, and the blocks it points to are in the section of their procedure.
+-- The entries are 64 bits wide, but COFF AArch64 has no 64-bit PC-relative
+-- relocation: there is only IMAGE_REL_ARM64_REL32, which the linker applies to
+-- the low 32 bits. The high 32 bits keep the sign of the addend the assembler
+-- wrote, which is not the sign of the final difference. So an entry is right
+-- only when its block ends up after the table, and that depends on how lld
+-- orders the two sections (by name, and the names are labels). Otherwise the
+-- jump goes 4 GiB off. The same defect, for the 8-byte offset fields of info
+-- tables, is Note [x86-64-relative] in rts/include/rts/storage/InfoTables.h.
+--
+-- So with split sections on COFF the entries are the absolute addresses of the
+-- blocks (IMAGE_REL_ARM64_ADDR64, applied to all 64 bits, as for every static
+-- closure), and 'genSwitch' leaves out the addition of the table's address.
+-- Without split sections the table and the blocks share the .text section, the
+-- assembler resolves the difference, and nothing changes. ELF and Mach-O have
+-- 64-bit relative relocations.
+jumpTableIsAbsolute :: NCGConfig -> Bool
+jumpTableIsAbsolute config =
+  platformOS (ncgPlatform config) == OSMinGW32 && ncgSplitSections config
+
 -- | Generate jump table data (if required)
 --
 -- The idea is to emit one table entry per case. The entry is the relative
@@ -275,14 +306,17 @@ generateJumpTableForInstr config (J_TBL ids (Just lbl) _) =
         where
           jumpTableEntryRel Nothing =
             CmmStaticLit (CmmInt 0 (ncgWordWidth config))
-          jumpTableEntryRel (Just blockid) =
-            CmmStaticLit
-              ( CmmLabelDiffOff
-                  blockLabel
-                  lbl
-                  0
-                  (ncgWordWidth config)
-              )
+          jumpTableEntryRel (Just blockid)
+            -- See Note [Jump tables on COFF with split sections]
+            | jumpTableIsAbsolute config = CmmStaticLit (CmmLabel blockLabel)
+            | otherwise =
+                CmmStaticLit
+                  ( CmmLabelDiffOff
+                      blockLabel
+                      lbl
+                      0
+                      (ncgWordWidth config)
+                  )
             where
               blockLabel = blockLbl blockid
       sectionType = case platformOS (ncgPlatform config) of
