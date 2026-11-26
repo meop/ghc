@@ -208,8 +208,21 @@ genPlatformConstantsHeader context file = do
         [ prefix -/- "ghcplatform.h"
         , prefix -/- "ghcautoconf.h"
         ]
+    -- deriveConstants measures structures declared in Rts.h, StableName.h and
+    -- Capability.h, so this header depends on every header they include. All RTS
+    -- headers are tracked rather than the exact closure, which varies with the
+    -- target. If no constant moved, the digest is unchanged and nothing is rebuilt.
+    need =<< getDirectoryFiles "." deriveConstantsHeaderPatterns
     withTempDir $ \tmpdir -> build $
         target context DeriveConstants [] [file, tmpdir]
+
+-- | The RTS headers deriveConstants may read, public and private (rts/*.h, rts/sm/*.h).
+deriveConstantsHeaderPatterns :: [FilePattern]
+deriveConstantsHeaderPatterns =
+    [ "rts/include/**/*.h"
+    , "rts/*.h"
+    , "rts/sm/*.h"
+    ]
 
 copyRules :: Rules ()
 copyRules = do
