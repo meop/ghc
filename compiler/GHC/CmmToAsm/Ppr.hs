@@ -16,6 +16,8 @@ module GHC.CmmToAsm.Ppr (
         pprString,
         pprFileEmbed,
         pprCOFFComdatKey,
+        pprCOFFEntrySym,
+        needsCOFFEntrySym,
         pprSectionHeader
 )
 
@@ -26,6 +28,7 @@ import GHC.Prelude
 import GHC.Utils.Asm
 import GHC.Cmm.CLabel
 import GHC.Cmm.InitFini
+import GHC.Types.Name ( isExternalName )
 import GHC.Cmm
 import GHC.CmmToAsm.Config
 import GHC.Utils.Outputable as SDoc
@@ -310,11 +313,46 @@ pprGNUSectionHeader config t suffix =
 -- Note that we must not emit .equiv directives for COMDAT sections in
 -- COFF objects, they seriously confuse LLD and we end up with access
 -- violations at runtimes.
+--
+-- Branches to info labels (AArch64, tables next to code)
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- With tablesNextToCode the entry of a proc is its info label, behind the
+-- info table, so it is at a non-zero offset of its section, and a branch to it
+-- from another proc goes to another section. The label of a local proc is a
+-- temporary symbol (@.L...@), so the assembler does not put it in the object:
+-- it relocates against the section's symbol, with the offset as the addend.
+-- COFF AArch64 has no addend for IMAGE_REL_ARM64_BRANCH26 (b and bl), and clang
+-- refuses ("cannot perform a PC-relative fixup with a non-zero symbol offset").
+-- The other references to such a label are fine, because the offset goes
+-- into the instruction (adrp, add) or the data (.quad), where the linkers read
+-- it. A non-temporary symbol has the offset as its value, and the relocation
+-- against it has no addend.
+--
+-- So with split sections, 'pprCOFFEntrySym' is a second, non-temporary and
+-- local name, defined right after each such info label (see 'needsCOFFEntrySym'),
+-- and the AArch64 backend branches to that name. Labels of exported procs are
+-- global symbols already. Without tablesNextToCode the label is at offset 0, and
+-- without split sections the branch stays in .text, so nothing is emitted there.
 pprCOFFComdatKey :: IsLine doc => Platform -> CLabel -> doc
 pprCOFFComdatKey platform suffix =
   text "__ghc_coff_comdat_" <> pprAsmLabel platform suffix
 {-# SPECIALIZE pprCOFFComdatKey :: Platform -> CLabel -> SDoc #-}
 {-# SPECIALIZE pprCOFFComdatKey :: Platform -> CLabel -> HLine #-} -- see Note [SPECIALIZE to HDoc] in GHC.Utils.Outputable
+
+-- | The non-temporary name of a local info label. See Note [Split sections on
+-- COFF objects], "Branches to info labels".
+pprCOFFEntrySym :: IsLine doc => Platform -> CLabel -> doc
+pprCOFFEntrySym platform lbl =
+  text "__ghc_coff_entry_" <> pprAsmLabel platform lbl
+{-# SPECIALIZE pprCOFFEntrySym :: Platform -> CLabel -> SDoc #-}
+{-# SPECIALIZE pprCOFFEntrySym :: Platform -> CLabel -> HLine #-} -- see Note [SPECIALIZE to HDoc] in GHC.Utils.Outputable
+
+-- | Is this an info label that is printed as a temporary symbol (@.L...@)?
+-- Those are the ones that 'pprCOFFEntrySym' is for.
+needsCOFFEntrySym :: CLabel -> Bool
+needsCOFFEntrySym lbl = case hasHaskellName lbl of
+  Just name -> not (isExternalName name) && isInfoTableLabel lbl
+  Nothing   -> False
 
 -- XCOFF doesn't support relocating label-differences, so we place all
 -- RO sections into .text[PR] sections

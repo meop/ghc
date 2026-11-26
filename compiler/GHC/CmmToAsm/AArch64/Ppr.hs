@@ -35,6 +35,7 @@ pprNatCmmDecl config (CmmData section dats) =
 pprNatCmmDecl config proc@(CmmProc top_info lbl _ (ListGraph blocks)) =
   let platform = ncgPlatform config
       with_dwarf = ncgDwarfEnabled config
+      entry_syms = coffEntrySyms config
   in
   case topInfoTable proc of
     Nothing ->
@@ -45,7 +46,7 @@ pprNatCmmDecl config proc@(CmmProc top_info lbl _ (ListGraph blocks)) =
         (if lbl /= blockLbl (blockId (head blocks)) -- blocks can have clashed names
           then pprLabel platform lbl -- blocks guaranteed not null, so label needed
           else empty) $$
-        vcat (map (pprBasicBlock platform with_dwarf top_info) blocks) $$
+        vcat (map (pprBasicBlock entry_syms platform with_dwarf top_info) blocks) $$
         (if ncgDwarfEnabled config
          then line (pprAsmLabel platform (mkAsmTempEndLabel lbl) <> char ':') else empty) $$
         pprSizeDecl platform lbl
@@ -56,7 +57,7 @@ pprNatCmmDecl config proc@(CmmProc top_info lbl _ (ListGraph blocks)) =
       (if platformHasSubsectionsViaSymbols platform
           then line (pprAsmLabel platform (mkDeadStripPreventer info_lbl) <> char ':')
           else empty) $$
-      vcat (map (pprBasicBlock platform with_dwarf top_info) blocks) $$
+      vcat (map (pprBasicBlock entry_syms platform with_dwarf top_info) blocks) $$
       -- above: Even the first block gets a label, because with branch-chain
       -- elimination, it might be the target of a goto.
       (if platformHasSubsectionsViaSymbols platform
@@ -113,12 +114,24 @@ pprSizeDecl platform lbl
    then line (text "\t.size" <+> pprAsmLabel platform lbl <> text ", .-" <> pprAsmLabel platform lbl)
    else empty
 
-pprBasicBlock :: IsDoc doc => Platform -> {- dwarf enabled -} Bool -> LabelMap RawCmmStatics -> NatBasicBlock Instr
+-- | Does this module need 'pprCOFFEntrySym' names for its branches? That is,
+-- the info labels are at non-zero offsets (tables next to code) of COMDAT
+-- sections (split sections) of a COFF object. See Note [Split sections on COFF
+-- objects], "Branches to info labels", in "GHC.CmmToAsm.Ppr".
+coffEntrySyms :: NCGConfig -> Bool
+coffEntrySyms config =
+  platformOS platform == OSMinGW32
+    && ncgSplitSections config
+    && platformTablesNextToCode platform
+  where
+    platform = ncgPlatform config
+
+pprBasicBlock :: IsDoc doc => {- COFF entry symbols -} Bool -> Platform -> {- dwarf enabled -} Bool -> LabelMap RawCmmStatics -> NatBasicBlock Instr
               -> doc
-pprBasicBlock platform with_dwarf info_env (BasicBlock blockid instrs)
+pprBasicBlock entry_syms platform with_dwarf info_env (BasicBlock blockid instrs)
   = maybe_infotable $
     pprLabel platform asmLbl $$
-    vcat (map (pprInstr platform) (id {-detectTrivialDeadlock-} optInstrs)) $$
+    vcat (map (pprInstrWith entry_syms platform) (id {-detectTrivialDeadlock-} optInstrs)) $$
     (if  with_dwarf
       then line (pprAsmLabel platform (mkAsmTempEndLabel asmLbl) <> char ':')
       else empty
@@ -137,6 +150,9 @@ pprBasicBlock platform with_dwarf info_env (BasicBlock blockid instrs)
            infoTableLoc $$
            vcat (map (pprData platform) info) $$
            pprLabel platform info_lbl $$
+           (if entry_syms && needsCOFFEntrySym info_lbl
+             then line (pprCOFFEntrySym platform info_lbl <> colon)
+             else empty) $$
            c $$
            (if with_dwarf
              then line (pprAsmLabel platform (mkAsmTempEndLabel info_lbl) <> char ':')
@@ -144,7 +160,7 @@ pprBasicBlock platform with_dwarf info_env (BasicBlock blockid instrs)
     -- Make sure the info table has the right .loc for the block
     -- coming right after it. See Note [Info Offset]
     infoTableLoc = case instrs of
-      (l@LOCATION{} : _) -> pprInstr platform l
+      (l@LOCATION{} : _) -> pprInstrWith entry_syms platform l
       _other             -> empty
 
 pprDatas :: IsDoc doc => NCGConfig -> RawCmmStatics -> doc
@@ -466,12 +482,17 @@ isVectorOp (OpReg _ (RegVirtual (VirtualRegV128 _))) = True
 isVectorOp _ = False
 
 pprInstr :: IsDoc doc => Platform -> Instr -> doc
-pprInstr platform instr = case instr of
+pprInstr = pprInstrWith False
+
+-- | The flag says that branches to local info labels go to their
+-- 'pprCOFFEntrySym' name, see 'coffEntrySyms'.
+pprInstrWith :: IsDoc doc => Bool -> Platform -> Instr -> doc
+pprInstrWith entry_syms platform instr = case instr of
   -- Meta Instructions ---------------------------------------------------------
   -- see Note [dualLine and dualDoc] in GHC.Utils.Outputable
   COMMENT s  -> dualDoc (asmComment s) empty
   MULTILINE_COMMENT s -> dualDoc (asmMultilineComment s) empty
-  ANN d i -> dualDoc (pprInstr platform i <+> asmDoubleslashComment d) (pprInstr platform i)
+  ANN d i -> dualDoc (pprInstrWith entry_syms platform i <+> asmDoubleslashComment d) (pprInstrWith entry_syms platform i)
 
   LOCATION file line' col _name
     -> line (text "\t.loc" <+> int file <+> int line' <+> int col)
@@ -557,14 +578,14 @@ pprInstr platform instr = case instr of
   ORR fmt o1 o2 o3  -> op3fmt (text "\torr") fmt o1 o2 o3
 
   -- 4. Branch Instructions ----------------------------------------------------
-  J t            -> pprInstr platform (B t)
-  J_TBL _ _ r    -> pprInstr platform (B (TReg r))
+  J t            -> pprInstrWith entry_syms platform (B t)
+  J_TBL _ _ r    -> pprInstrWith entry_syms platform (B (TReg r))
   B (TBlock bid) -> line $ text "\tb" <+> pprAsmLabel platform (mkLocalBlockLabel (getUnique bid))
-  B (TLabel lbl) -> line $ text "\tb" <+> pprAsmLabel platform lbl
+  B (TLabel lbl) -> line $ text "\tb" <+> pprBranchLabel lbl
   B (TReg r)     -> line $ text "\tbr" <+> pprReg W64 r
 
   BL (TBlock bid) _ -> line $ text "\tbl" <+> pprAsmLabel platform (mkLocalBlockLabel (getUnique bid))
-  BL (TLabel lbl) _ -> line $ text "\tbl" <+> pprAsmLabel platform lbl
+  BL (TLabel lbl) _ -> line $ text "\tbl" <+> pprBranchLabel lbl
   BL (TReg r)     _ -> line $ text "\tblr" <+> pprReg W64 r
 
   BCOND c (TBlock bid) -> line $ text "\t" <> pprBcond c <+> pprAsmLabel platform (mkLocalBlockLabel (getUnique bid))
@@ -683,7 +704,11 @@ pprInstr platform instr = case instr of
   TRN2 fmt o1 o2 o3 -> op3fmt (text "\ttrn2") fmt o1 o2 o3
   MOVI fmt o1 o2 -> op2fmt (text "\tmovi") fmt o1 o2
   MVNI fmt o1 o2 -> op2fmt (text "\tmvni") fmt o1 o2
- where op2 op o1 o2        = line $ op <+> pprOp platform o1 <> comma <+> pprOp platform o2
+ where pprBranchLabel lbl
+         -- See Note [Split sections on COFF objects], "Branches to info labels"
+         | entry_syms && needsCOFFEntrySym lbl = pprCOFFEntrySym platform lbl
+         | otherwise                           = pprAsmLabel platform lbl
+       op2 op o1 o2        = line $ op <+> pprOp platform o1 <> comma <+> pprOp platform o2
        op3 op o1 o2 o3     = line $ op <+> pprOp platform o1 <> comma <+> pprOp platform o2 <> comma <+> pprOp platform o3
        op4 op o1 o2 o3 o4  = line $ op <+> pprOp platform o1 <> comma <+> pprOp platform o2 <> comma <+> pprOp platform o3 <> comma <+> pprOp platform o4
        op2fmt op fmt o1 o2    = line $ op <+> pprFormatOp platform fmt o1 <> comma <+> pprFormatOp platform fmt o2
