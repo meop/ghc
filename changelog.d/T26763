@@ -1,0 +1,5 @@
+section: codegen
+synopsis: Fix wrong jump targets in AArch64 code compiled with ``-fsplit-sections`` on
+  Windows: jump table entries are now absolute on COFF with split sections.
+issues: #26763
+mrs: !17075

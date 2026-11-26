@@ -322,3 +322,6 @@ test('T27537', normal, compile_and_run, ['-O'])
 test('T27538', normal, compile_and_run, ['-O'])
 
 test('T28050', normal, compile_and_run, ['-O'])
+
+# -fsplit-sections: jump tables and branches to info labels across sections (Windows AArch64)
+test('T26763', normal, compile_and_run, ['-O -fsplit-sections'])
