@@ -88,10 +88,14 @@ else
 RUNTEST_OPTS += -e "config.compiler_debugged=False"
 endif
 
+# The driver reads GhcWithNativeCodeGen as both ghc_with_native_codegen (the
+# optasm way) and config.have_ncg (have_ncg()); Hadrian sets both.
 ifeq "$(GhcWithNativeCodeGen)" "YES"
 RUNTEST_OPTS += -e ghc_with_native_codegen=True
+RUNTEST_OPTS += -e config.have_ncg=True
 else
 RUNTEST_OPTS += -e ghc_with_native_codegen=False
+RUNTEST_OPTS += -e config.have_ncg=False
 endif
 
 ifeq "$(GhcLeadingUnderscore)" "YES"
