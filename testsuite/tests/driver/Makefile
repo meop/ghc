@@ -824,3 +824,11 @@ T26018:
 T28009:
 	"$(TEST_HC)" $(TEST_HC_OPTS) -outputdir j1 T28009.hs 2>&1 | true
 	"$(TEST_HC)" $(TEST_HC_OPTS) -outputdir j2 -j2 T28009.hs 2>&1 | true
+
+# Nothing may be left in tmp, the interpreter's image (ghc_tmp_<m>.iserv)
+# included. tmp is new on every run.
+.PHONY: T28206
+T28206:
+	mkdir tmp
+	"$(TEST_HC)" -tmpdir "$(PWD)/tmp" $(TEST_HC_OPTS) -fexternal-interpreter -fforce-recomp -v0 -c T28206.hs
+	if [ -n "$$(ls -A tmp)" ]; then echo "left in the temporary directory:"; ls -AR tmp; fi
