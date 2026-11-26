@@ -1,0 +1,5 @@
+section: codegen
+synopsis: Fix duplicate labels in the x86 native code generator's output with tables
+  next to code off, which made the assembler reject the code with ``-g``.
+issues: #28207
+mrs: !17072
