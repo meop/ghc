@@ -1,0 +1,5 @@
+section: ghci
+synopsis: On Windows, the external interpreter's temporary ``.iserv`` executable is now
+  deleted at the end of a session instead of being left in the temporary directory.
+issues: #28206
+mrs: !17071
