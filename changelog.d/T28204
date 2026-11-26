@@ -1,0 +1,5 @@
+section: base
+synopsis: On Windows, ``lookupEnv`` now returns ``Just ""`` for an environment variable
+  that is set to the empty string, and ``getEnv`` returns ``""``, as on POSIX.
+issues: #28204
+mrs: !17069
