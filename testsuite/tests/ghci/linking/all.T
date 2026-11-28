@@ -76,4 +76,10 @@ test('big-obj', [extra_files(['big-obj-c.c', 'big-obj.hs']),
                     unless(doing_ghci, skip), unless(opsys('mingw32'), skip)],
      makefile_test, ['big-obj'])
 
+# A bigobj object inside an archive: on AArch64 the archive loader didn't recognise it.
+test('big-obj-archive', [extra_files(['big-obj-archive.py', 'big-obj-archive.hs']),
+                         pre_cmd('$PYTHON big-obj-archive.py > big-obj-archive.c'),
+                         unless(doing_ghci, skip), unless(opsys('mingw32'), skip)],
+     makefile_test, ['big-obj-archive'])
+
 test('T25155', [req_c, req_th, req_interp, req_rts_linker, extra_files(['T25155_iserv_main.c', 'T25155_iserv.hs', 'T25155_TH.hs'])], makefile_test, [])

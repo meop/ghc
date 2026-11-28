@@ -144,6 +144,9 @@ static enum ObjectFileFormat identifyObjectFile_(char* buf, size_t sz)
     if (sz > 8 && ((uint64_t*)buf)[0] == 0x86640002ffff0000) {
         return COFFAmd64;
     }
+    if (sz > 8 && ((uint64_t*)buf)[0] == 0xaa640002ffff0000) {
+        return COFFAArch64;
+    }
     return NotObject;
 }
 
