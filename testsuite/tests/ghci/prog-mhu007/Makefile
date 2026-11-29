@@ -11,11 +11,11 @@ LOCAL_GHC_PKG_BAR = '$(GHC_PKG)' --no-user-package-db -f $(PKGCONF_BAR)
 .PHONY: prog-mhu007
 prog-mhu007:
 	cd testpkg-foo && \
-		'$(TEST_HC)' $(TEST_HC_OPTS) $(WAY_FLAGS) -hisuf=$(ghciWayExt) $(ghciWayFlags) \
+		'$(TEST_HC)' $(TEST_HC_OPTS) -hisuf=$(ghciWayExt) $(ghciWayFlags) \
 			-v0 -fno-code -fwrite-interface -hidir dist-testpkg-foo-0.1.0.0 -this-unit-id testpkg-foo-0.1.0.0-XXX  \
 			-i. Foo
 	cd testpkg-bar && \
-		'$(TEST_HC)' $(TEST_HC_OPTS) $(WAY_FLAGS) -hisuf=$(ghciWayExt) $(ghciWayFlags) \
+		'$(TEST_HC)' $(TEST_HC_OPTS) -hisuf=$(ghciWayExt) $(ghciWayFlags) \
 			-v0 -fno-code -fwrite-interface -hidir dist-testpkg-bar-0.1.0.0 -this-unit-id testpkg-bar-0.1.0.0-XXX  \
 			-i. Bar
 
@@ -29,5 +29,5 @@ prog-mhu007:
 	$(LOCAL_GHC_PKG_BAR) hide testpkg-bar
 	$(LOCAL_GHC_PKG_BAR) list
 
-	'$(TEST_HC)' $(TEST_HC_OPTS_INTERACTIVE) $(WAY_FLAGS) $(ghciWayFlags) \
+	'$(TEST_HC)' $(TEST_HC_OPTS_INTERACTIVE) $(ghciWayFlags) \
 		-no-user-package-db -fno-code -unit @unitA -unit @unitB < prog-mhu007.script
