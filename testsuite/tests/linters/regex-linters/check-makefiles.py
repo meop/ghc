@@ -4,6 +4,7 @@
 Linters for testsuite makefiles
 """
 
+from pathlib import Path
 from linter import run_linters, RegexpLinter
 
 """
@@ -16,7 +17,9 @@ forget one of those flags when adding a new test.
 interactive_linter = \
     RegexpLinter(r'--interactive',
                  message = "Warning: Use `$(TEST_HC_OPTS_INTERACTIVE)` instead of `--interactive -ignore-dot-ghci -v0`."
-                ).add_path_filter(lambda path: path.name == 'Makefile')
+                ).add_path_filter(lambda path: path.name == 'Makefile') \
+                 .add_path_filter(lambda path: path != Path('testsuite', 'tests', 'ghci', 'prog020', 'Makefile'))
+# prog020 removes --interactive from $(WAY_FLAGS) to compile object code in the ghci ways.
 
 test_hc_quotes_linter = \
     RegexpLinter('\t\\$\\(TEST_HC\\)',
